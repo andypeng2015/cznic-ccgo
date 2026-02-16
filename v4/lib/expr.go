@@ -218,6 +218,20 @@ func (c *ctx) convertBoolToScalar(n cc.ExpressionNode, s *buf, from cc.Type, to 
 
 func (c *ctx) convertToPointer(n cc.ExpressionNode, s *buf, from cc.Type, to *cc.PointerType, fromMode, toMode mode) (r *buf) {
 	var b buf
+
+	// Handle void (e.g., (void*)0) conversions to pointers
+	if from != nil && from.Kind() == cc.Void && fromMode == exprDefault {
+		switch toMode {
+		case exprDefault:
+			// Generate nil or zero value for pointer
+			b.w("(%s(0))", c.typ(n, to))
+			return &b
+		case exprUintptr:
+			b.w("uintptr(0)")
+			return &b
+		}
+	}
+
 	switch fromMode {
 	case exprDefault:
 		switch toMode {
@@ -390,6 +404,20 @@ func (c *ctx) convertType(n cc.ExpressionNode, s *buf, from, to cc.Type, fromMod
 		e := c.expr(nil, s.n.(cc.ExpressionNode), nil, exprDefault)
 		b.w("(*(*%s)(%s))", c.typ(n, to), unsafePointer(fmt.Sprintf("&struct{ %s__ccgo %s}{%s}", tag(preserve), c.typ(n, from), e)))
 		return &b
+	}
+
+	// Handle void conversions (e.g., (void*)0 in ternary expressions)
+	if from.Kind() == cc.Void && fromMode == exprDefault && toMode == exprDefault {
+		if to.Kind() == cc.Union || to.Kind() == cc.Struct {
+			// Generate zero value for unions/structs
+			b.w("(%s{})", c.typ(n, to))
+			return &b
+		}
+		if cc.IsScalarType(to) {
+			// Generate zero value for scalars
+			b.w("(%s(0))", c.typ(n, to))
+			return &b
+		}
 	}
 
 	c.err(errorf("%v: TODO %q from=%s %v %v %v -> to=%s %v %v %v (%v:)", pos(n), s, from, from.Kind(), from.Size(), fromMode, to, to.Kind(), to.Size(), toMode, c.pos(n)))
