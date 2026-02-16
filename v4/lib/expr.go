@@ -3300,6 +3300,9 @@ func (c *ctx) postfixExpressionSelect(w writer, n *cc.PostfixExpression, t cc.Ty
 			if isVolatileOrAtomicExpr {
 				defer func() { r.volatileOrAtomicHandled = true }()
 			}
+			// Union field access in uintptr mode - convert to pointer
+			b.w("%s", c.expr(w, n.PostfixExpression, n.PostfixExpression.Type().Pointer(), exprUintptr))
+			return &b, f.Type().Pointer(), mode
 		}
 	}
 
@@ -3511,7 +3514,7 @@ func (c *ctx) postfixExpressionSelectComplit(w writer, n *cc.PostfixExpression, 
 func (c *ctx) postfixExpressionSelectUnionField(w writer, n *cc.PostfixExpression, t cc.Type, mode mode) (r *buf, rt cc.Type, rmode mode) {
 	// PostfixExpression '.' IDENTIFIER
 	switch mode {
-	case exprDefault, exprSelect, exprLvalue, exprIndex:
+	case exprDefault, exprSelect, exprLvalue, exprIndex, exprUintptr:
 		// ok
 	default:
 		return nil, nil, 0
@@ -3559,8 +3562,17 @@ func (c *ctx) postfixExpressionSelectUnionField(w writer, n *cc.PostfixExpressio
 	if off != 0 {
 		s = fmt.Sprintf("+%d", off)
 	}
-	b.w("(*(*%s)(%s))", c.typ(n0.Token, f.Type()), unsafePointer(fmt.Sprintf("%s%s", c.topExpr(w, path[union].PostfixExpression, c.pvoid, exprUintptr), s)))
-	return &b, f.Type(), mode
+
+	// Handle different modes
+	switch mode {
+	case exprUintptr:
+		// In uintptr mode, return pointer to field
+		b.w("%s%s", c.topExpr(w, path[union].PostfixExpression, c.pvoid, exprUintptr), s)
+		return &b, f.Type().Pointer(), mode
+	default:
+		b.w("(*(*%s)(%s))", c.typ(n0.Token, f.Type()), unsafePointer(fmt.Sprintf("%s%s", c.topExpr(w, path[union].PostfixExpression, c.pvoid, exprUintptr), s)))
+		return &b, f.Type(), mode
+	}
 }
 
 func (c *ctx) collectParentFields(n cc.Node, f *cc.Field, in cc.Type) (r []*cc.Field, ok bool) {
