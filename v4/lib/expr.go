@@ -221,13 +221,14 @@ func (c *ctx) convertToPointer(n cc.ExpressionNode, s *buf, from cc.Type, to *cc
 
 	// Handle void (e.g., (void*)0) conversions to pointers
 	if from != nil && from.Kind() == cc.Void && fromMode == exprDefault {
+		// DEBUG: Add inline print to generated code
 		switch toMode {
 		case exprDefault:
 			// Generate nil or zero value for pointer
-			b.w("(%s(0))", c.typ(n, to))
+			b.w("func() %s { println(\"DEBUG_CCGO: Void pointer conversion\"); return %s(0) }()", c.typ(n, to), c.typ(n, to))
 			return &b
 		case exprUintptr:
-			b.w("uintptr(0)")
+			b.w("func() uintptr { println(\"DEBUG_CCGO: Void to uintptr\"); return uintptr(0) }()")
 			return &b
 		}
 	}
@@ -410,12 +411,12 @@ func (c *ctx) convertType(n cc.ExpressionNode, s *buf, from, to cc.Type, fromMod
 	if from.Kind() == cc.Void && fromMode == exprDefault && toMode == exprDefault {
 		if to.Kind() == cc.Union || to.Kind() == cc.Struct {
 			// Generate zero value for unions/structs
-			b.w("(%s{})", c.typ(n, to))
+			b.w("func() %s { println(\"DEBUG_CCGO: Void to union/struct\"); return %s{} }()", c.typ(n, to), c.typ(n, to))
 			return &b
 		}
 		if cc.IsScalarType(to) {
 			// Generate zero value for scalars
-			b.w("(%s(0))", c.typ(n, to))
+			b.w("func() %s { println(\"DEBUG_CCGO: Void to scalar\"); return %s(0) }()", c.typ(n, to), c.typ(n, to))
 			return &b
 		}
 	}
@@ -3566,6 +3567,8 @@ func (c *ctx) postfixExpressionSelectUnionField(w writer, n *cc.PostfixExpressio
 	// Handle different modes
 	switch mode {
 	case exprUintptr:
+		// DEBUG: Log union field access in uintptr mode
+		w.w("println(\"DEBUG_CCGO: Union field access in exprUintptr at\", %q, \"field:\", %q);", c.pos(n0), f.Name())
 		// In uintptr mode, return pointer to field
 		b.w("%s%s", c.topExpr(w, path[union].PostfixExpression, c.pvoid, exprUintptr), s)
 		return &b, f.Type().Pointer(), mode
@@ -4200,6 +4203,8 @@ func (c *ctx) assignmentExpression(w writer, n *cc.AssignmentExpression, t cc.Ty
 			w.w("%s = %s;", c.expr(w, n.UnaryExpression, nil, exprDefault), v)
 			b.w("%s", v)
 		case exprUintptr:
+			// DEBUG: Log when this path is taken
+			w.w("println(\"DEBUG_CCGO: Assignment in exprUintptr context at\", %q);", c.pos(n))
 			// Assignment in uintptr context - need to return pointer to result
 			rt, rmode = n.Type().Pointer(), mode
 			v := c.f.newAutovarType(n, n.UnaryExpression.Type())
