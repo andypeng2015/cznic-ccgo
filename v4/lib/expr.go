@@ -394,6 +394,25 @@ func (c *ctx) convertType(n cc.ExpressionNode, s *buf, from, to cc.Type, fromMod
 		return s
 	}
 
+	// Fix for tree-sitter: pointer to union -> union (in exprUintptr mode)
+	// If we have a pointer to T (from), and we want T (to), and mode is exprUintptr (address of T),
+	// then the pointer IS the address.
+	// Also handles the reverse: from=T (address of T) -> to=*T (value of *T).
+	if fromMode == exprUintptr && toMode == exprUintptr {
+		// Case 1: from=*T, to=T
+		if ptr, ok := from.(*cc.PointerType); ok {
+			if ptr.Elem().IsCompatible(to) || (ptr.Elem().Kind() == to.Kind() && ptr.Elem().Size() == to.Size()) {
+				return s
+			}
+		}
+		// Case 2: from=T, to=*T
+		if ptr, ok := to.(*cc.PointerType); ok {
+			if ptr.Elem().IsCompatible(from) || (ptr.Elem().Kind() == from.Kind() && ptr.Elem().Size() == from.Size()) {
+				return s
+			}
+		}
+	}
+
 	if x, ok := s.n.(interface{ Value() cc.Value }); ok {
 		if c.isZero(x.Value()) && (to.Kind() == cc.Union || to.Kind() == cc.Struct) {
 			b.w("(%s{})", c.typ(n, to))
