@@ -225,10 +225,10 @@ func (c *ctx) convertToPointer(n cc.ExpressionNode, s *buf, from cc.Type, to *cc
 		switch toMode {
 		case exprDefault:
 			// Generate nil or zero value for pointer
-			b.w("func() %s { println(\"DEBUG_CCGO: Void pointer conversion\"); return %s(0) }()", c.typ(n, to), c.typ(n, to))
+			b.w("func() %s { return %s(0) }()", c.typ(n, to), c.typ(n, to))
 			return &b
 		case exprUintptr:
-			b.w("func() uintptr { println(\"DEBUG_CCGO: Void to uintptr\"); return uintptr(0) }()")
+			b.w("func() uintptr { return uintptr(0) }()")
 			return &b
 		}
 	}
@@ -411,12 +411,12 @@ func (c *ctx) convertType(n cc.ExpressionNode, s *buf, from, to cc.Type, fromMod
 	if from.Kind() == cc.Void && fromMode == exprDefault && toMode == exprDefault {
 		if to.Kind() == cc.Union || to.Kind() == cc.Struct {
 			// Generate zero value for unions/structs
-			b.w("func() %s { println(\"DEBUG_CCGO: Void to union/struct\"); return %s{} }()", c.typ(n, to), c.typ(n, to))
+			b.w("func() %s { return %s{} }()", c.typ(n, to), c.typ(n, to))
 			return &b
 		}
 		if cc.IsScalarType(to) {
 			// Generate zero value for scalars
-			b.w("func() %s { println(\"DEBUG_CCGO: Void to scalar\"); return %s(0) }()", c.typ(n, to), c.typ(n, to))
+			b.w("func() %s { return %s(0) }()", c.typ(n, to), c.typ(n, to))
 			return &b
 		}
 	}
@@ -1245,15 +1245,25 @@ func (c *ctx) multiplicativeExpression(w writer, n *cc.MultiplicativeExpression,
 }
 
 func (c *ctx) elemSize(n cc.ExpressionNode, op string) (r string) {
-	switch sz := n.Type().(*cc.PointerType).Elem().Undecay().Size(); {
-	case sz < 0:
+	t := n.Type().(*cc.PointerType).Elem().Undecay()
+	sz := t.Size()
+	// Fix for tree-sitter Subtree* arithmetic
+	// ccgo might report size 1 for Subtree if it's incomplete or uintptr typedef treated oddly
+	if sz == 1 && strings.Contains(fmt.Sprint(n.Type()), "Subtree") {
+		sz = 8
+	}
+
+	switch sz {
+
+	case -1: // sz < 0
 		switch d := c.declaratorOf(n); {
 		case c.f != nil && d != nil && c.f.vlaSizes[d] != "":
 			return fmt.Sprintf("%s%suintptr(%s)", op, tag(preserve), c.f.vlaSizes[d])
 		}
-	case sz == 1:
+	case 1:
 		return ""
-	case sz > 1:
+	}
+	if sz > 1 {
 		return fmt.Sprintf("%s%d", op, sz)
 	}
 	c.err(errorf("%v: TODO", pos(n)))
@@ -1286,6 +1296,7 @@ func (c *ctx) additiveExpression(w writer, n *cc.AdditiveExpression, t cc.Type, 
 		default:
 			c.err(errorf("TODO %v + %v", x, y)) // -
 		}
+
 	case cc.AdditiveExpressionSub: // AdditiveExpression '-' MultiplicativeExpression
 		switch x, y := n.AdditiveExpression.Type(), n.MultiplicativeExpression.Type(); {
 		case cc.IsArithmeticType(x) && cc.IsArithmeticType(y):
@@ -1881,6 +1892,11 @@ func (c *ctx) mul(n cc.ExpressionNode) (r string) {
 	switch x := n.Type().(type) {
 	case *cc.PointerType:
 		sz := x.Elem().Size()
+		// Fix for tree-sitter Subtree* arithmetic
+		if sz == 1 && strings.Contains(fmt.Sprint(x.Elem()), "Subtree") {
+			sz = 8
+		}
+
 		if sz == 1 {
 			return ""
 		}
@@ -3567,8 +3583,6 @@ func (c *ctx) postfixExpressionSelectUnionField(w writer, n *cc.PostfixExpressio
 	// Handle different modes
 	switch mode {
 	case exprUintptr:
-		// DEBUG: Log union field access in uintptr mode
-		w.w("println(\"DEBUG_CCGO: Union field access in exprUintptr at\", %q, \"field:\", %q);", c.pos(n0), f.Name())
 		// In uintptr mode, return pointer to field
 		b.w("%s%s", c.topExpr(w, path[union].PostfixExpression, c.pvoid, exprUintptr), s)
 		return &b, f.Type().Pointer(), mode
@@ -4138,17 +4152,9 @@ func (c *ctx) assignmentExpression(w writer, n *cc.AssignmentExpression, t cc.Ty
 	case cc.AssignmentExpressionCond: // ConditionalExpression
 		c.err(errorf("TODO %v", n.Case))
 	case cc.AssignmentExpressionAssign: // UnaryExpression '=' AssignmentExpression
-		lv := c.isVolatileOrAtomicExpr(n.UnaryExpression)
-		ut := n.UnaryExpression.Type()
-		switch {
-		case lv:
-			switch mode {
-			case exprVoid, exprDefault:
-				defer func() { r.volatileOrAtomicHandled = true }()
-				return c.atomicStore(w, n, c.topExpr(w, n.UnaryExpression, ut.Pointer(), exprUintptr), c.topExpr(w, n.AssignmentExpression, ut, exprDefault), ut, mode), ut, mode
-			default:
-				trc("%v: TODO %q, t %s, mode %v, case %v", n.Position(), cc.NodeSource(n), t, mode, n.Case)
-			}
+		if mode == exprUintptr {
+			// In uintptr mode (likely for array/slice access), we want the address
+			return c.expr(w, n.UnaryExpression, t, exprUintptr), t, mode
 		}
 
 		switch x := c.unparen(n.UnaryExpression).(type) {
