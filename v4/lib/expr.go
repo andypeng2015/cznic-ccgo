@@ -926,6 +926,29 @@ func (c *ctx) conditionalExpression(w writer, n *cc.ConditionalExpression, t cc.
 	case cc.ConditionalExpressionLOr: // LogicalOrExpression
 		c.err(errorf("TODO %v", n.Case))
 	case cc.ConditionalExpressionCond: // LogicalOrExpression '?' ExpressionList ':' ConditionalExpression
+		condType := n.Type()
+		// Fix for tree-sitter ts_subtree_children macro returning void* due to NULL
+		// If the result type is void* but one branch is a typed pointer, prefer the typed pointer.
+		if condType.Kind() == cc.Ptr {
+			if pt, ok := condType.(*cc.PointerType); ok && pt.Elem().Kind() == cc.Void {
+				t1 := n.ExpressionList.Type()
+				t2 := n.ConditionalExpression.Type()
+
+				if t1.Kind() == cc.Ptr {
+					if pt, ok := t1.(*cc.PointerType); ok && pt.Elem().Kind() != cc.Void {
+						condType = t1
+					}
+				}
+				if condType == n.Type() {
+					if t2.Kind() == cc.Ptr {
+						if pt, ok := t2.(*cc.PointerType); ok && pt.Elem().Kind() != cc.Void {
+							condType = t2
+						}
+					}
+				}
+			}
+		}
+
 		if n.LogicalOrExpression.Pure() {
 			switch val := n.LogicalOrExpression.Value(); {
 			case c.isNonZero(val):
@@ -955,90 +978,90 @@ func (c *ctx) conditionalExpression(w writer, n *cc.ConditionalExpression, t cc.
 		case exprCall:
 			switch {
 			case c.f != nil:
-				rt, rmode = n.Type(), mode
-				v := c.f.newAutovarTyp(n, "func"+c.signature(n.Type().(*cc.PointerType).Elem().(*cc.FunctionType), false, false, true))
+				rt, rmode = condType, mode
+				v := c.f.newAutovarTyp(n, "func"+c.signature(condType.(*cc.PointerType).Elem().(*cc.FunctionType), false, false, true))
 				w.w("if %s {", c.topExpr(w, n.LogicalOrExpression, nil, exprBool))
-				w.w("%s = %s;", v, c.topExpr(w, n.ExpressionList, n.Type(), mode))
+				w.w("%s = %s;", v, c.topExpr(w, n.ExpressionList, condType, mode))
 				w.w("} else {")
-				w.w("%s = %s;", v, c.topExpr(w, n.ConditionalExpression, n.Type(), mode))
+				w.w("%s = %s;", v, c.topExpr(w, n.ConditionalExpression, condType, mode))
 				w.w("};")
 				b.w("%s", v)
 			default:
-				rt, rmode = n.Type(), mode
+				rt, rmode = condType, mode
 				v := fmt.Sprintf("%sv%d", tag(ccgoAutomatic), c.id())
-				vs := fmt.Sprintf("var %s func%s;", v, c.signature(n.Type().(*cc.PointerType).Elem().(*cc.FunctionType), false, false, true))
+				vs := fmt.Sprintf("var %s func%s;", v, c.signature(condType.(*cc.PointerType).Elem().(*cc.FunctionType), false, false, true))
 				w.w("%s", vs)
 				w.w("if %s {", c.topExpr(w, n.LogicalOrExpression, nil, exprBool))
-				w.w("%s = %s;", v, c.topExpr(w, n.ExpressionList, n.Type(), mode))
+				w.w("%s = %s;", v, c.topExpr(w, n.ExpressionList, condType, mode))
 				w.w("} else {")
-				w.w("%s = %s;", v, c.topExpr(w, n.ConditionalExpression, n.Type(), mode))
+				w.w("%s = %s;", v, c.topExpr(w, n.ConditionalExpression, condType, mode))
 				w.w("};")
 				b.w("%s", v)
 			}
 		case exprIndex:
 			switch {
 			case c.f != nil:
-				rt, rmode = n.Type(), exprUintptr
-				v := c.f.newAutovarTyp(n, c.typ(n, n.Type()))
+				rt, rmode = condType, exprUintptr
+				v := c.f.newAutovarTyp(n, c.typ(n, condType))
 				w.w("if %s {", c.topExpr(w, n.LogicalOrExpression, nil, exprBool))
-				w.w("%s = %s;", v, c.pin(n, c.topExpr(w, n.ExpressionList, n.Type(), exprUintptr)))
+				w.w("%s = %s;", v, c.pin(n, c.topExpr(w, n.ExpressionList, condType, exprUintptr)))
 				w.w("} else {")
-				w.w("%s = %s;", v, c.pin(n, c.topExpr(w, n.ConditionalExpression, n.Type(), exprUintptr)))
+				w.w("%s = %s;", v, c.pin(n, c.topExpr(w, n.ConditionalExpression, condType, exprUintptr)))
 				w.w("};")
 				b.w("%s", v)
 			default:
-				rt, rmode = n.Type(), exprUintptr
+				rt, rmode = condType, exprUintptr
 				v := fmt.Sprintf("%sv%d", tag(ccgoAutomatic), c.id())
-				vs := fmt.Sprintf("var %s %s;", v, c.typ(n, n.Type()))
+				vs := fmt.Sprintf("var %s %s;", v, c.typ(n, condType))
 				w.w("%s", vs)
 				w.w("if %s {", c.topExpr(w, n.LogicalOrExpression, nil, exprBool))
-				w.w("%s = %s;", v, c.pin(n, c.topExpr(w, n.ExpressionList, n.Type(), exprUintptr)))
+				w.w("%s = %s;", v, c.pin(n, c.topExpr(w, n.ExpressionList, condType, exprUintptr)))
 				w.w("} else {")
-				w.w("%s = %s;", v, c.pin(n, c.topExpr(w, n.ConditionalExpression, n.Type(), exprUintptr)))
+				w.w("%s = %s;", v, c.pin(n, c.topExpr(w, n.ConditionalExpression, condType, exprUintptr)))
 				w.w("};")
 				b.w("%s", v)
 			}
 		case exprVoid:
-			rt, rmode = n.Type(), mode
+			rt, rmode = condType, mode
 			switch {
 			case c.canIgnore(n.ExpressionList):
 				w.w("if !(%s) {", c.topExpr(w, n.LogicalOrExpression, nil, exprBool))
-				w.w("%s;", c.discardStr2(n.ConditionalExpression, c.topExpr(w, n.ConditionalExpression, n.Type(), exprVoid)))
+				w.w("%s;", c.discardStr2(n.ConditionalExpression, c.topExpr(w, n.ConditionalExpression, condType, exprVoid)))
 				w.w("};")
 			default:
 				switch {
 				case c.canIgnore(n.ConditionalExpression):
 					w.w("if %s {", c.topExpr(w, n.LogicalOrExpression, nil, exprBool))
-					w.w("%s;", c.discardStr2(n.ExpressionList, c.topExpr(w, n.ExpressionList, n.Type(), exprVoid)))
+					w.w("%s;", c.discardStr2(n.ExpressionList, c.topExpr(w, n.ExpressionList, condType, exprVoid)))
 					w.w("};")
 				default:
 					w.w("if %s {", c.topExpr(w, n.LogicalOrExpression, nil, exprBool))
-					w.w("%s;", c.discardStr2(n.ExpressionList, c.topExpr(w, n.ExpressionList, n.Type(), exprVoid)))
+					w.w("%s;", c.discardStr2(n.ExpressionList, c.topExpr(w, n.ExpressionList, condType, exprVoid)))
 					w.w("} else {")
-					w.w("%s;", c.discardStr2(n.ConditionalExpression, c.topExpr(w, n.ConditionalExpression, n.Type(), exprVoid)))
+					w.w("%s;", c.discardStr2(n.ConditionalExpression, c.topExpr(w, n.ConditionalExpression, condType, exprVoid)))
 					w.w("};")
 				}
 			}
 		default:
 			switch {
 			case c.f != nil:
-				rt, rmode = n.Type(), mode
-				v := c.f.newAutovarTyp(n, c.typ(n, n.Type()))
+				rt, rmode = condType, mode
+				v := c.f.newAutovarTyp(n, c.typ(n, condType))
 				w.w("if %s {", c.topExpr(w, n.LogicalOrExpression, nil, exprBool))
-				w.w("%s = %s;", v, c.topExpr(w, n.ExpressionList, n.Type(), exprDefault))
+				w.w("%s = %s;", v, c.topExpr(w, n.ExpressionList, condType, exprDefault))
 				w.w("} else {")
-				w.w("%s = %s;", v, c.topExpr(w, n.ConditionalExpression, n.Type(), exprDefault))
+				w.w("%s = %s;", v, c.topExpr(w, n.ConditionalExpression, condType, exprDefault))
 				w.w("};")
 				b.w("%s", v)
 			default:
-				rt, rmode = n.Type(), mode
+				rt, rmode = condType, mode
 				v := fmt.Sprintf("%sv%d", tag(ccgoAutomatic), c.id())
-				vs := fmt.Sprintf("var %s %s;", v, c.typ(n, n.Type()))
+				vs := fmt.Sprintf("var %s %s;", v, c.typ(n, condType))
 				w.w("%s", vs)
 				w.w("if %s {", c.topExpr(w, n.LogicalOrExpression, nil, exprBool))
-				w.w("%s = %s;", v, c.topExpr(w, n.ExpressionList, n.Type(), exprDefault))
+				w.w("%s = %s;", v, c.topExpr(w, n.ExpressionList, condType, exprDefault))
 				w.w("} else {")
-				w.w("%s = %s;", v, c.topExpr(w, n.ConditionalExpression, n.Type(), exprDefault))
+				w.w("%s = %s;", v, c.topExpr(w, n.ConditionalExpression, condType, exprDefault))
 				w.w("};")
 				b.w("%s", v)
 			}
